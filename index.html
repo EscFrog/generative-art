@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>제너레이티브 아트 캔버스</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0a0a0f;
+      color: #e0e0e0;
+      font-family: system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    canvas {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      cursor: crosshair;
+    }
+
+    #ui {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      background: rgba(10, 10, 15, 0.85);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px;
+      padding: 14px 24px;
+      backdrop-filter: blur(12px);
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 720px;
+      z-index: 10;
+    }
+
+    .control {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      min-width: 80px;
+    }
+
+    label {
+      font-size: 11px;
+      color: rgba(255,255,255,0.45);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    input[type=range] {
+      width: 90px;
+      accent-color: #8b7cf8;
+      cursor: pointer;
+    }
+
+    select {
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: #e0e0e0;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+      outline: none;
+    }
+
+    button {
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: #e0e0e0;
+      border-radius: 8px;
+      padding: 6px 14px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover { background: rgba(255,255,255,0.14); }
+
+    #hint {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 13px;
+      color: rgba(255,255,255,0.3);
+      pointer-events: none;
+      transition: opacity 1s;
+    }
+
+    span.val {
+      font-size: 11px;
+      color: rgba(255,255,255,0.6);
+      min-width: 24px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="hint">마우스를 움직여 패턴을 그려보세요</div>
+
+<div id="ui">
+  <div class="control">
+    <label>패턴</label>
+    <select id="mode">
+      <option value="spiral">나선형</option>
+      <option value="web">거미줄</option>
+      <option value="ripple">파동</option>
+      <option value="star">별자리</option>
+      <option value="flow">흐름</option>
+    </select>
+  </div>
+
+  <div class="control">
+    <label>속도 <span class="val" id="speedVal">5</span></label>
+    <input type="range" id="speed" min="1" max="10" value="5" step="1">
+  </div>
+
+  <div class="control">
+    <label>크기 <span class="val" id="sizeVal">3</span></label>
+    <input type="range" id="size" min="1" max="8" value="3" step="1">
+  </div>
+
+  <div class="control">
+    <label>밀도 <span class="val" id="densityVal">5</span></label>
+    <input type="range" id="density" min="1" max="10" value="5" step="1">
+  </div>
+
+  <div class="control">
+    <label>색상</label>
+    <select id="palette">
+      <option value="aurora">오로라</option>
+      <option value="fire">불꽃</option>
+      <option value="ocean">바다</option>
+      <option value="neon">네온</option>
+      <option value="mono">흑백</option>
+    </select>
+  </div>
+
+  <div class="control">
+    <label>잔상</label>
+    <input type="range" id="fade" min="1" max="20" value="8" step="1">
+  </div>
+
+  <button id="clearBtn">지우기</button>
+  <button id="saveBtn">저장</button>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+const palettes = {
+  aurora: (t) => `hsl(${(t * 180 + 160) % 360}, 80%, 65%)`,
+  fire:   (t) => `hsl(${t * 60}, 100%, ${50 + t * 30}%)`,
+  ocean:  (t) => `hsl(${180 + t * 60}, 85%, ${45 + t * 25}%)`,
+  neon:   (t) => `hsl(${t * 300}, 100%, 60%)`,
+  mono:   (t) => `hsl(0, 0%, ${60 + t * 40}%)`,
+};
+
+let mouse = { x: W / 2, y: H / 2 };
+let pmouse = { x: W / 2, y: H / 2 };
+let frame = 0;
+let particles = [];
+let t = 0;
+let hintShown = false;
+
+canvas.addEventListener('mousemove', (e) => {
+  pmouse = { ...mouse };
+  mouse = { x: e.clientX, y: e.clientY };
+  if (!hintShown) {
+    document.getElementById('hint').style.opacity = '0';
+    hintShown = true;
+  }
+});
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  pmouse = { ...mouse };
+  mouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: false });
+
+function getVal(id) { return parseFloat(document.getElementById(id).value); }
+function getPalette() { return palettes[document.getElementById('palette').value]; }
+function getMode() { return document.getElementById('mode').value; }
+
+['speed','size','density','fade'].forEach(id => {
+  const el = document.getElementById(id);
+  const val = document.getElementById(id + 'Val');
+  if (val) el.addEventListener('input', () => val.textContent = el.value);
+});
+
+function spawnParticles(x, y) {
+  const density = getVal('density');
+  const mode = getMode();
+  const count = Math.ceil(density * 1.5);
+
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + t;
+    const speed = getVal('speed') * 0.4;
+    let vx, vy;
+
+    if (mode === 'spiral') {
+      vx = Math.cos(angle + t) * speed;
+      vy = Math.sin(angle + t) * speed;
+    } else if (mode === 'web') {
+      const a = (Math.PI * 2 * i) / count;
+      vx = Math.cos(a) * speed * 0.7;
+      vy = Math.sin(a) * speed * 0.7;
+    } else if (mode === 'ripple') {
+      vx = (Math.random() - 0.5) * speed * 0.3;
+      vy = (Math.random() - 0.5) * speed * 0.3;
+    } else if (mode === 'star') {
+      const snap = Math.round(angle / (Math.PI / 3)) * (Math.PI / 3);
+      vx = Math.cos(snap) * speed;
+      vy = Math.sin(snap) * speed;
+    } else {
+      vx = (pmouse.x - x) * 0.05 + (Math.random() - 0.5) * speed;
+      vy = (pmouse.y - y) * 0.05 + (Math.random() - 0.5) * speed;
+    }
+
+    particles.push({
+      x, y, vx, vy,
+      life: 1.0,
+      decay: 0.012 + Math.random() * 0.015,
+      size: getVal('size') * (0.5 + Math.random()),
+      hue: Math.random(),
+    });
+  }
+}
+
+function draw() {
+  frame++;
+  t += 0.02;
+
+  const fade = getVal('fade');
+  ctx.fillStyle = `rgba(10, 10, 15, ${fade / 100})`;
+  ctx.fillRect(0, 0, W, H);
+
+  if (frame % 2 === 0) spawnParticles(mouse.x, mouse.y);
+
+  const colorFn = getPalette();
+
+  particles = particles.filter(p => p.life > 0);
+  for (const p of particles) {
+    const mode = getMode();
+    if (mode === 'spiral') {
+      p.vx += Math.cos(t + p.hue * 10) * 0.08;
+      p.vy += Math.sin(t + p.hue * 10) * 0.08;
+      const len = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+      if (len > getVal('speed') * 0.8) { p.vx /= len; p.vy /= len; p.vx *= getVal('speed') * 0.8; p.vy *= getVal('speed') * 0.8; }
+    } else if (mode === 'ripple') {
+      const dx = p.x - mouse.x, dy = p.y - mouse.y;
+      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      p.vx += (dx / d) * 0.15;
+      p.vy += (dy / d) * 0.15;
+    } else if (mode === 'flow') {
+      p.vx += Math.sin(p.y * 0.01 + t) * 0.1;
+      p.vy += Math.cos(p.x * 0.01 + t) * 0.1;
+    }
+
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.decay;
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+    ctx.fillStyle = colorFn(p.hue).replace(')', `, ${p.life})`).replace('hsl', 'hsla');
+    ctx.fill();
+  }
+
+  requestAnimationFrame(draw);
+}
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  particles = [];
+  ctx.fillStyle = '#0a0a0f';
+  ctx.fillRect(0, 0, W, H);
+});
+
+document.getElementById('saveBtn').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.download = `generative-art-${Date.now()}.png`;
+  a.href = canvas.toDataURL();
+  a.click();
+});
+
+ctx.fillStyle = '#0a0a0f';
+ctx.fillRect(0, 0, W, H);
+draw();
+</script>
+</body>
+</html>
